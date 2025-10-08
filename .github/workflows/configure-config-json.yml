@@ -5,6 +5,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
 jobs:
   update-config:
     if: github.event.issue.title == 'Configure config.json'
@@ -30,11 +31,15 @@ jobs:
           # Clean driver name for folder usage (remove invalid characters)
           $clean_driver_name = $driver_name -replace '[<>:"/\\|?*\s]', '_'
           
+          # Create branch name
+          $branch_name = "config-update-$clean_driver_name-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
+          
           "driver_name=$driver_name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "clean_driver_name=$clean_driver_name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "instrument_model=$instrument_model" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "manufacturer=$manufacturer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "branch_name=$branch_name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Debug extracted values
         shell: pwsh
@@ -44,6 +49,17 @@ jobs:
           Write-Host "Version: ${{ steps.extract.outputs.version }}"
           Write-Host "Instrument Model: ${{ steps.extract.outputs.instrument_model }}"
           Write-Host "Manufacturer: ${{ steps.extract.outputs.manufacturer }}"
+          Write-Host "Branch Name: ${{ steps.extract.outputs.branch_name }}"
+          
+      - name: Create and checkout new branch
+        shell: pwsh
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          
+          $branchName = "${{ steps.extract.outputs.branch_name }}"
+          Write-Host "Creating new branch: $branchName"
+          git checkout -b $branchName
           
       - name: List current directory structure
         shell: pwsh
@@ -63,11 +79,11 @@ jobs:
             try {
               # First, rename the folder using PowerShell
               Rename-Item -Path $oldFolder -NewName $newFolder -Force
-              Write-Host " Successfully renamed $oldFolder to $newFolder using PowerShell"
+              Write-Host "✓ Successfully renamed $oldFolder to $newFolder using PowerShell"
               
               # Verify the rename worked
               if (Test-Path $newFolder) {
-                Write-Host " Confirmed: $newFolder exists after rename"
+                Write-Host "✓ Confirmed: $newFolder exists after rename"
                 
                 # Now tell Git about the rename by removing old and adding new
                 if (Test-Path $oldFolder) {
@@ -77,17 +93,17 @@ jobs:
                 }
                 
                 git add $newFolder
-                Write-Host " Git operations completed"
+                Write-Host "✓ Git operations completed"
                 
                 Write-Host "Contents of renamed folder:"
                 Get-ChildItem -Path $newFolder | ForEach-Object { Write-Host "  - $($_.Name)" }
               } else {
-                Write-Host " ERROR: $newFolder was not created"
+                Write-Host "✗ ERROR: $newFolder was not created"
                 exit 1
               }
             }
             catch {
-              Write-Host " ERROR renaming folder: $($_.Exception.Message)"
+              Write-Host "✗ ERROR renaming folder: $($_.Exception.Message)"
               Write-Host "Trying git mv as fallback..."
               
               # Fallback to git mv
@@ -96,12 +112,12 @@ jobs:
                 Write-Host "Fallback git mv successful"
               }
               catch {
-                Write-Host " Both rename methods failed: $($_.Exception.Message)"
+                Write-Host "✗ Both rename methods failed: $($_.Exception.Message)"
                 exit 1
               }
             }
           } else {
-            Write-Host " WARNING: $oldFolder does not exist"
+            Write-Host "⚠ WARNING: $oldFolder does not exist"
             Write-Host "Available folders:"
             Get-ChildItem -Path . -Directory | ForEach-Object { Write-Host "  - $($_.Name)" }
             exit 1
@@ -123,10 +139,10 @@ jobs:
             
             try {
               Rename-Item -Path $oldPath -NewName "$newName.sln" -Force
-              Write-Host " Successfully renamed $($_.Name) to $newName.sln"
+              Write-Host "✓ Successfully renamed $($_.Name) to $newName.sln"
             }
             catch {
-              Write-Host " Failed to rename $($_.Name): $($_.Exception.Message)"
+              Write-Host "✗ Failed to rename $($_.Name): $($_.Exception.Message)"
             }
           }
           
@@ -140,10 +156,10 @@ jobs:
               
               try {
                 Rename-Item -Path $oldPath -NewName "$newName.csproj" -Force
-                Write-Host " Successfully renamed $($_.Name) to $newName.csproj"
+                Write-Host "✓ Successfully renamed $($_.Name) to $newName.csproj"
               }
               catch {
-                Write-Host " Failed to rename $($_.Name): $($_.Exception.Message)"
+                Write-Host "✗ Failed to rename $($_.Name): $($_.Exception.Message)"
               }
             }
           }
@@ -156,10 +172,10 @@ jobs:
             
             try {
               Rename-Item -Path $oldPath -NewName "$newName.csproj" -Force
-              Write-Host " Successfully renamed $($_.Name) to $newName.csproj"
+              Write-Host "✓ Successfully renamed $($_.Name) to $newName.csproj"
             }
             catch {
-              Write-Host " Failed to rename $($_.Name): $($_.Exception.Message)"
+              Write-Host "✗ Failed to rename $($_.Name): $($_.Exception.Message)"
             }
           }
           
@@ -177,9 +193,9 @@ jobs:
             
             if ($content -ne $updatedContent) {
               Set-Content -Path $_.FullName -Value $updatedContent -NoNewline
-              Write-Host " Updated $($_.Name)"
+              Write-Host "✓ Updated $($_.Name)"
             } else {
-              Write-Host " No changes needed in $($_.Name)"
+              Write-Host "ℹ No changes needed in $($_.Name)"
             }
           }
           
@@ -192,9 +208,9 @@ jobs:
             
             if ($content -ne $updatedContent) {
               Set-Content -Path $_.FullName -Value $updatedContent -NoNewline
-              Write-Host " Updated $($_.Name)"
+              Write-Host "✓ Updated $($_.Name)"
             } else {
-              Write-Host " No changes needed in $($_.Name)"
+              Write-Host "ℹ No changes needed in $($_.Name)"
             }
           }
 
@@ -209,11 +225,10 @@ jobs:
             $config.instrument_model = "${{ steps.extract.outputs.instrument_model }}"
             $config.manufacturer = "${{ steps.extract.outputs.manufacturer }}"
             $config | ConvertTo-Json -Depth 10 | Set-Content $configPath
-            Write-Host " Updated config.json"
+            Write-Host "✓ Updated config.json"
           } else {
-            Write-Host " config.json not found"
+            Write-Host "⚠ config.json not found"
           }
-
 
       - name: Show git status
         shell: pwsh
@@ -224,12 +239,9 @@ jobs:
           Write-Host "Git diff --cached:"
           git diff --cached --name-only
 
-      - name: Manual git commit and push
+      - name: Commit changes to branch
         shell: pwsh
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          
           # Add any remaining changes
           git add .
           
@@ -239,28 +251,90 @@ jobs:
             Write-Host "Changes to commit:"
             $changes | ForEach-Object { Write-Host "  - $_" }
             
-            git commit -m " updated"
+            $commitMessage = "Configure driver: ${{ steps.extract.outputs.driver_name }}`n`n- Renamed project files`n- Updated config.json with new driver details`n- Driver: ${{ steps.extract.outputs.driver_name }}`n- Version: ${{ steps.extract.outputs.version }}`n- Model: ${{ steps.extract.outputs.instrument_model }}`n- Manufacturer: ${{ steps.extract.outputs.manufacturer }}"
             
-            git push
-            Write-Host "Changes committed and pushed"
+            git commit -m "$commitMessage"
+            Write-Host "✓ Changes committed"
           } else {
-            Write-Host "No changes to commit"
+            Write-Host "⚠ No changes to commit"
+            exit 1
           }
 
-      - name: Add comment and close issue
+      - name: Push branch to remote
+        shell: pwsh
+        run: |
+          $branchName = "${{ steps.extract.outputs.branch_name }}"
+          Write-Host "Pushing branch: $branchName"
+          git push origin $branchName
+          Write-Host "✓ Branch pushed to remote"
+
+      - name: Create Pull Request
+        id: create_pr
         uses: actions/github-script@v7
         with:
           script: |
             const issue_number = context.payload.issue.number;
+            const branchName = "${{ steps.extract.outputs.branch_name }}";
+            const driverName = "${{ steps.extract.outputs.driver_name }}";
+            const version = "${{ steps.extract.outputs.version }}";
+            const model = "${{ steps.extract.outputs.instrument_model }}";
+            const manufacturer = "${{ steps.extract.outputs.manufacturer }}";
+            
+            const prBody = `## Configuration Update from Issue #${issue_number}
+            
+            This PR was automatically generated to configure the driver based on the issue details.
+            
+            ### Configuration Details
+            - **Driver Name:** ${driverName}
+            - **Version:** ${version}
+            - **Instrument Model:** ${model}
+            - **Manufacturer:** ${manufacturer}
+            
+            ### Changes Made
+            - ✅ Renamed project folder from \`ConsoleApp1\` to \`${driverName.replace(/[<>:"/\\|?*\s]/g, '_')}\`
+            - ✅ Renamed solution and project files
+            - ✅ Updated all references in solution and project files
+            - ✅ Updated \`config.json\` with new driver details
+            
+            ---
+            
+            Please review and merge this PR. Once merged, issue #${issue_number} will be automatically closed.
+            
+            Closes #${issue_number}`;
+            
+            const pr = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Configure driver: ${driverName}`,
+              head: branchName,
+              base: 'main', // Change this to your default branch if different
+              body: prBody
+            });
+            
+            core.setOutput('pr_number', pr.data.number);
+            core.setOutput('pr_url', pr.data.html_url);
+            
+            return pr.data.number;
+
+      - name: Comment on issue with PR link
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue_number = context.payload.issue.number;
+            const pr_number = "${{ steps.create_pr.outputs.pr_number }}";
+            const pr_url = "${{ steps.create_pr.outputs.pr_url }}";
+            
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: issue_number,
-              body: `updated`
+              body: `✅ Configuration changes have been prepared!\n\n🔗 **Pull Request:** #${pr_number}\n${pr_url}\n\nPlease review and merge the PR. This issue will be automatically closed once the PR is merged.`
             });
-            await github.rest.issues.update({
+            
+            // Add label to issue
+            await github.rest.issues.addLabels({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: issue_number,
-              state: 'closed'
+              labels: ['pending-pr']
             });
